@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quran Harian</title>
+<style>
+:root{--bg:#f7f5ef;--card:#fff;--ink:#17261f;--mute:#66756d;--acc:#0f6b50;--line:#e4e0d4;--on:#fff;--size:28px}
+body.dark{--bg:#0e1613;--card:#16221d;--ink:#e8efe9;--mute:#93a69c;--acc:#4fc39b;--line:#25362e;--on:#08110d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif;padding-bottom:140px}
+header{position:sticky;top:0;background:var(--acc);color:var(--on);padding:14px 16px;display:flex;gap:12px;align-items:center;z-index:2}
+header h1{font-size:18px;margin:0;flex:1}header button{background:none;border:0;color:inherit;font-size:20px;padding:0 4px}
+main{max-width:720px;margin:auto;padding:12px 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+.row{display:flex;gap:12px;align-items:center;cursor:pointer;width:100%;text-align:left;color:inherit;font:inherit}
+.num{width:36px;height:36px;flex:none;border-radius:50%;border:1.5px solid var(--acc);color:var(--acc);display:grid;place-items:center;font-size:13px}
+.grow{flex:1;min-width:0}small,.mute{color:var(--mute)}
+.ar{font-family:"Amiri Quran","Scheherazade New","Noto Naskh Arabic",serif;direction:rtl;text-align:right;font-size:var(--size);line-height:2.2;margin:8px 0}
+.latin{font-style:italic;color:var(--acc)}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+button.b,select,input{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:8px 12px}
+button.b.main{background:var(--acc);color:var(--on);border-color:var(--acc)}
+input[type=search]{width:100%;margin-bottom:10px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);z-index:2}
+nav a{flex:1;text-align:center;padding:10px 2px;text-decoration:none;color:var(--mute);font-size:12px}nav a.on{color:var(--acc);font-weight:700}
+#player{position:fixed;bottom:48px;left:0;right:0;background:var(--card);border-top:1px solid var(--line);padding:8px;display:none;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;z-index:2}
+.tafsir{white-space:pre-line;border-top:1px dashed var(--line);margin-top:10px;padding-top:10px}
+.playing{outline:2px solid var(--acc)}
+table{width:100%;border-collapse:collapse}td{padding:9px 0;border-bottom:1px solid var(--line)}td+td{text-align:right;font-variant-numeric:tabular-nums}
+label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:10px 0}
+#toast{position:fixed;bottom:120px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:20px;display:none;z-index:3}
+</style></head><body>
+<header><button id="back" aria-label="Kembali">←</button><h1 id="title">Quran Harian</h1><button id="theme" aria-label="Ganti tema">◐</button></header>
+<main id="view"></main>
+<div id="player"><span id="now" class="mute"></span><button class="b" data-p="prev">⏮</button><button class="b main" data-p="toggle">⏯</button><button class="b" data-p="next">⏭</button><button class="b" data-p="rep">🔁 Mati</button><button class="b" data-p="stop">⏹</button></div>
+<nav><a href="#surah">Surah</a><a href="#juz">Juz</a><a href="#cari">Cari</a><a href="#tanda">Bookmark</a><a href="#sholat">Sholat</a><a href="#atur">Setelan</a></nav>
+<div id="toast" role="status"></div>
+<script>
+"use strict";
+const API="https://equran.id/api/v2";
+const QARI={"01":"Abdullah Al-Juhany","02":"Abdul Muhsin Al-Qasim","03":"Abdurrahman As-Sudais","04":"Ibrahim Al-Dossari","05":"Misyari Rasyid Al-Afasy","06":"Yasser Al-Dosari"};
+const JUZ="1:1 2:142 2:253 3:93 4:24 4:148 5:82 6:111 7:88 8:41 9:93 11:6 12:53 15:1 17:1 18:75 21:1 23:1 25:21 27:56 29:46 33:31 36:28 39:32 41:47 46:1 51:31 58:1 67:1 78:1".split(" ").map(s=>s.split(":").map(Number));
+const $=s=>document.querySelector(s);
+const view=$("#view");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const plain=s=>String(s??"").replace(/<[^>]*>/g,"");
+function load(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch{return d}}
+function save(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
+let cfg=Object.assign({dark:false,size:28,latin:true,arti:true,qari:"05",lat:-6.2,lon:106.8167,kota:"Jakarta (bawaan)"},load("cfg",{}));
+let marks=load("marks",[]);
+function applyCfg(){document.body.classList.toggle("dark",cfg.dark);document.documentElement.style.setProperty("--size",cfg.size+"px");save("cfg",cfg)}
+function toast(t){const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display="none",2200)}
+
+/* Penyimpanan offline */
+const mem=new Map();
+const dbp=new Promise(res=>{try{const r=indexedDB.open("quran",1);r.onupgradeneeded=()=>r.result.createObjectStore("c");r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch{res(null)}});
+async function idb(mode,fn){const db=await dbp;if(!db)return;return new Promise(res=>{const t=db.transaction("c",mode),q=fn(t.objectStore("c"));t.oncomplete=()=>res(q.result);t.onerror=t.onabort=()=>res()})}
+async function get(path){
+  if(mem.has(path))return mem.get(path);
+  if(window.DATA&&window.DATA[path])return window.DATA[path];
+  let d=await idb("readonly",s=>s.get(path));
+  if(!d){try{const r=await fetch("data"+path+".json");if(r.ok)d=(await r.json()).data}catch{}}
+  if(!d){const r=await fetch(API+path);if(!r.ok)throw Error("HTTP "+r.status);d=(await r.json()).data;if(!d)throw Error("Data kosong");await idb("readwrite",s=>s.put(d,path))}
+  mem.set(path,d);return d;
+}
+
+/* Halaman */
+let token=0;
+const titles={surah:"Quran Harian",juz:"Daftar Juz",cari:"Cari Terjemahan",tanda:"Bookmark",sholat:"Sholat & Kiblat",atur:"Setelan"};
+async function route(){
+  const [page="surah",a,b]=location.hash.slice(1).split("/");const p=page||"surah",my=++token;
+  $("#title").textContent=titles[p]||"Quran Harian";
+  $("#back").style.visibility=p==="surah"?"hidden":"visible";
+  document.querySelectorAll("nav a").forEach(x=>x.classList.toggle("on",x.hash==="#"+p));
+  view.innerHTML='<p class="mute">Memuat…</p>';scrollTo(0,0);
+  try{await (pages[p]||pages.surah)(my,+a,+b)}catch(e){if(my===token)view.innerHTML=`<div class="card">Gagal memuat. Periksa internet lalu coba lagi.<br><small>${esc(e.message)}</small><div class="btns"><button class="b main" data-act="retry">Coba lagi</button></div></div>`}
+}
+const item=(href,n,title,sub,right="")=>`<a class="card row" style="text-decoration:none" href="${href}"><span class="num">${n}</span><span class="grow"><b>${esc(title)}</b><br><small>${esc(sub)}</small></span><span class="ar" style="font-size:22px;margin:0">${esc(right)}</span></a>`;
+let current=null;
+const pages={
+ async surah(my){
+  const list=await get("/surat");if(my!==token)return;const last=load("last",null);
+  view.innerHTML=(last?item(`#baca/${last.s}/${last.a}`,"▶","Terakhir dibaca",`${last.nama} ayat ${last.a}`):"")+'<input type="search" id="f" placeholder="Cari nama surah"><div id="l"></div>';
+  const draw=q=>$("#l").innerHTML=list.filter(s=>(s.nomor+" "+s.namaLatin+" "+s.arti).toLowerCase().replace(/[-']/g,"").includes(q.toLowerCase().replace(/[-']/g,""))).map(s=>item("#baca/"+s.nomor,s.nomor,s.namaLatin,`${s.arti} · ${s.jumlahAyat} ayat · ${s.tempatTurun}`,s.nama)).join("");
+  $("#f").oninput=e=>draw(e.target.value);draw("");
+ },
+ async juz(my){
+  const list=await get("/surat");if(my!==token)return;
+  view.innerHTML=JUZ.map(([s,a],i)=>item(`#baca/${s}/${a}`,i+1,"Juz "+(i+1),`Mulai ${list[s-1].namaLatin} ayat ${a}`)).join("");
+ },
+ async baca(my,n,ayat){
+  const d=await get("/surat/"+n);if(my!==token)return;current=d;
+  $("#title").textContent=d.namaLatin;
+  const nav=`<div class="btns" style="justify-content:space-between;margin-bottom:10px">${n>1?`<a class="b" href="#baca/${n-1}">← Surah sebelumnya</a>`:"<span></span>"}${n<114?`<a class="b" href="#baca/${n+1}">Surah berikutnya →</a>`:""}</div>`;
+  view.innerHTML=nav+d.ayat.map(v=>`<article class="card" id="a${v.nomorAyat}" data-n="${v.nomorAyat}"><span class="num">${v.nomorAyat}</span><div class="ar" lang="ar">${esc(v.teksArab)}</div>${cfg.latin?`<p class="latin">${esc(plain(v.teksLatin))}</p>`:""}${cfg.arti?`<p>${esc(v.teksIndonesia)}</p>`:""}<div class="btns">${["play:▶ Putar","mark:🔖 Bookmark","last:📍 Tandai","copy:Salin","share:Bagikan","tafsir:Tafsir"].map(x=>{const[k,t]=x.split(":");return`<button class="b" data-act="${k}">${t}</button>`}).join("")}</div></article>`).join("")+nav;
+  if(ayat)$("#a"+ayat)?.scrollIntoView({block:"center"});
+  highlight();
+ },
+ async cari(){
+  view.innerHTML='<input type="search" id="q" placeholder="Kata dalam terjemahan, mis. sabar"><div class="btns" style="margin:0 0 10px"><button class="b main" data-act="find">Cari</button></div><div id="r"><small>Pencarian pertama mengunduh seluruh surah.</small></div>';
+  $("#q").onkeydown=e=>{if(e.key==="Enter")find()};
+ },
+ async tanda(){
+  view.innerHTML=marks.length?marks.map(m=>item(`#baca/${m.s}/${m.a}`,m.a,m.nama,"Ayat "+m.a)).join(""):'<div class="card">Belum ada bookmark. Tekan 🔖 pada ayat.</div>';
+ },
+ async sholat(){
+  const now=new Date(),t=prayer(now,cfg.lat,cfg.lon,-now.getTimezoneOffset()/60);
+  let hijri="";try{hijri=new Intl.DateTimeFormat("id-ID-u-ca-islamic-umalqura",{day:"numeric",month:"long",year:"numeric"}).format(now)}catch{}
+  view.innerHTML=`<div class="card"><b>${esc(now.toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long",year:"numeric"}))}</b><br><small>${esc(hijri)} (perkiraan, bisa selisih 1 hari)</small><br><small>Lokasi: ${esc(cfg.kota)}</small><div class="btns"><button class="b main" data-act="gps">Pakai lokasi saya</button></div></div><div class="card"><table>${Object.entries(t).map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table><small>Hitungan sendiri (Subuh 20°, Isya 18°, ihtiyat 2 menit). Cocokkan dengan jadwal resmi Kemenag.</small></div><div class="card"><b>Arah kiblat</b><p style="font-size:28px;margin:6px 0">${qibla(cfg.lat,cfg.lon).toFixed(1)}°</p><small>Searah jarum jam dari utara sejati.</small></div>`;
+ },
+ async atur(){
+  view.innerHTML=`<div class="card"><label>Ukuran huruf Arab<input type="range" id="size" min="22" max="48" value="${cfg.size}"></label><label>Tampilkan latin<input type="checkbox" id="latin" ${cfg.latin?"checked":""}></label><label>Tampilkan terjemahan<input type="checkbox" id="arti" ${cfg.arti?"checked":""}></label><label>Qari<select id="qari">${Object.entries(QARI).map(([k,v])=>`<option value="${k}" ${k===cfg.qari?"selected":""}>${v}</option>`).join("")}</select></label></div><div class="card"><b>Mode offline</b><p class="mute">APK hasil build sudah berisi teks, terjemahan, dan tafsir. Tombol ini hanya perlu untuk versi browser. Audio tetap butuh internet.</p><button class="b main" data-act="all">Unduh semua</button> <span id="prog"></span></div><div class="card"><small>Sumber teks, terjemahan, tafsir, dan audio: EQuran.id</small></div>`;
+  view.querySelectorAll("input,select").forEach(e=>e.oninput=()=>{cfg[e.id]=e.type==="checkbox"?e.checked:e.id==="size"?+e.value:e.value;applyCfg()});
+ }
+};
+
+async function downloadAll(report){
+  const out=[];for(let i=1;i<=114;i++){out.push(await get("/surat/"+i));report(i)}return out;
+}
+async function find(){
+  const q=$("#q").value.trim().toLowerCase(),box=$("#r"),my=token;if(q.length<3){box.textContent="Ketik minimal 3 huruf.";return}
+  try{const all=await downloadAll(i=>{if(my===token)box.textContent=`Memuat ${i}/114…`});if(my!==token)return;
+   const hit=[];all.forEach(s=>s.ayat.forEach(v=>{if(v.teksIndonesia.toLowerCase().includes(q))hit.push([s,v])}));
+   box.innerHTML=`<p>${hit.length} ayat ditemukan${hit.length>200?", 200 pertama ditampilkan":""}.</p>`+hit.slice(0,200).map(([s,v])=>item(`#baca/${s.nomor}/${v.nomorAyat}`,v.nomorAyat,s.namaLatin,v.teksIndonesia)).join("");
+  }catch(e){if(my===token)box.textContent="Gagal mengunduh: "+e.message}
+}
+
+/* Audio */
+const audio=new Audio();let queue=null,idx=0,repeat=false;
+function play(surah,i){queue=surah;idx=i;const v=surah.ayat[i];audio.src=v.audio[cfg.qari];audio.play().catch(()=>toast("Audio gagal diputar"));$("#player").style.display="flex";$("#now").textContent=`${surah.namaLatin} : ${v.nomorAyat}`;highlight()}
+function highlight(){document.querySelectorAll(".playing").forEach(e=>e.classList.remove("playing"));if(queue&&current===queue&&location.hash.startsWith("#baca/"))$("#a"+queue.ayat[idx].nomorAyat)?.classList.add("playing")}
+function step(d){if(queue&&queue.ayat[idx+d]){play(queue,idx+d);document.querySelector(".playing")?.scrollIntoView({block:"center",behavior:"smooth"})}}
+function stop(){audio.pause();queue=null;$("#player").style.display="none";highlight()}
+audio.onended=()=>{if(repeat)play(queue,idx);else if(queue.ayat[idx+1])step(1);else stop()};
+$("#player").onclick=e=>{const b=e.target.closest("[data-p]");if(!b)return;const p=b.dataset.p;if(p==="prev")step(-1);if(p==="next")step(1);if(p==="stop")stop();if(p==="toggle")audio.paused?audio.play():audio.pause();if(p==="rep"){repeat=!repeat;b.textContent="🔁 "+(repeat?"Nyala":"Mati")}};
+
+/* Jadwal sholat & kiblat */
+const R=Math.PI/180;
+function prayer(date,lat,lon,tz){
+  const jd=Date.UTC(date.getFullYear(),date.getMonth(),date.getDate(),12)/864e5+2440587.5-lon/360;
+  const D=jd-2451545,g=(357.529+.98560028*D)*R,q=280.459+.98564736*D,L=(q+1.915*Math.sin(g)+.02*Math.sin(2*g))*R,e=(23.439-.00000036*D)*R;
+  const ra=Math.atan2(Math.cos(e)*Math.sin(L),Math.cos(L))/R/15,dec=Math.asin(Math.sin(e)*Math.sin(L));
+  let eq=((q/15-ra)%24+36)%24-12;
+  const noon=12+tz-lon/15-eq;
+  const ha=alt=>Math.acos((Math.sin(alt*R)-Math.sin(lat*R)*Math.sin(dec))/(Math.cos(lat*R)*Math.cos(dec)))/R/15;
+  const asr=Math.atan(1/(1+Math.tan(Math.abs(lat*R-dec))))/R;
+  const fmt=(h,add)=>{if(!isFinite(h))return"–";const m=((Math.ceil(h*60+add-1e-6)%1440)+1440)%1440;return String(m/60|0).padStart(2,"0")+":"+String(m%60).padStart(2,"0")};
+  const fajr=noon-ha(-20);
+  return{Imsak:fmt(fajr,-8),Subuh:fmt(fajr,2),Terbit:fmt(noon-ha(-.833),-2),Dzuhur:fmt(noon,2),Ashar:fmt(noon+ha(asr),2),Maghrib:fmt(noon+ha(-.833),2),Isya:fmt(noon+ha(-18),2)};
+}
+function qibla(lat,lon){const k=21.4225*R,d=(39.8262-lon)*R,p=lat*R;return(Math.atan2(Math.sin(d),Math.cos(p)*Math.tan(k)-Math.sin(p)*Math.cos(d))/R+360)%360}
+
+/* Aksi */
+async function copy(t){if(window.Android)Android.copy(t);else await navigator.clipboard.writeText(t);toast("Ayat disalin")}
+view.onclick=async e=>{
+  const b=e.target.closest("[data-act]");if(!b)return;const act=b.dataset.act;
+  if(act==="retry")return route();
+  if(act==="find")return find();
+  if(act==="gps"){if(!navigator.geolocation)return toast("Lokasi tidak tersedia");toast("Mencari lokasi…");return navigator.geolocation.getCurrentPosition(p=>{cfg.lat=p.coords.latitude;cfg.lon=p.coords.longitude;cfg.kota=cfg.lat.toFixed(3)+", "+cfg.lon.toFixed(3);applyCfg();if(location.hash==="#sholat")route()},()=>toast("Izin lokasi ditolak atau GPS mati"),{timeout:15000})}
+  if(act==="all"){b.disabled=true;try{await downloadAll(i=>{const p=$("#prog");if(p)p.textContent=i+"/114"});toast("Semua surah tersimpan")}catch(x){toast("Unduhan gagal, coba lagi")}b.disabled=false;return}
+  const card=b.closest("article");if(!card)return;const s=current,n=+card.dataset.n,i=s.ayat.findIndex(v=>v.nomorAyat===n),v=s.ayat[i];
+  const ref={s:s.nomor,a:n,nama:s.namaLatin},text=`${v.teksArab}\n\n${v.teksIndonesia}\n(QS. ${s.namaLatin}: ${n})`;
+  try{
+   if(act==="play")play(s,i);
+   if(act==="last"){save("last",ref);toast("Ditandai sebagai bacaan terakhir")}
+   if(act==="mark"){const k=marks.findIndex(m=>m.s===ref.s&&m.a===n);k<0?marks.unshift(ref):marks.splice(k,1);save("marks",marks);toast(k<0?"Bookmark disimpan":"Bookmark dihapus")}
+   if(act==="copy")await copy(text);
+   if(act==="share"){if(window.Android)Android.share(text);else if(navigator.share)await navigator.share({text});else await copy(text)}
+   if(act==="tafsir"){const old=card.querySelector(".tafsir");if(old)return old.remove();b.disabled=true;const t=await get("/tafsir/"+s.nomor);b.disabled=false;const el=document.createElement("div");el.className="tafsir";el.textContent=t.tafsir.find(x=>x.ayat===n)?.teks||"Tafsir tidak tersedia";card.append(el)}
+  }catch(x){b.disabled=false;if(x.name!=="AbortError")toast("Gagal: "+x.message)}
+};
+$("#theme").onclick=()=>{cfg.dark=!cfg.dark;applyCfg()};
+$("#back").onclick=()=>history.length>1?history.back():location.hash="surah";
+addEventListener("hashchange",route);applyCfg();route();
+</script></body></html>
